@@ -181,6 +181,7 @@
   <span id="sel-count"></span>
   <div class="spacer"></div>
   <button id="btn-pn">ページ番号・ヘッダー <span id="pn-badge">●設定中</span></button>
+  <button id="btn-compress">🪶 軽量化して保存</button>
   <button id="btn-save" class="primary">💾 保存(結合して保存)</button>
   <button id="btn-clear" class="danger">すべてクリア</button>
 </div>
@@ -194,6 +195,7 @@
   <span class="sep"></span>
   <button id="btn-extract">選択ページを別PDFに保存(分離)</button>
   <button id="btn-split">1ページずつ分割保存</button>
+  <button id="btn-images">🖼 画像で保存</button>
   <span class="sep"></span>
   <span class="hint">ページはドラッグで並べ替え / クリックで選択 / ダブルクリックで編集</span>
 </div>
@@ -202,21 +204,22 @@
   <div id="grid"></div>
   <div id="empty">
     <div class="box">
-      <div class="big">ここに PDF をドラッグ&ドロップ</div>
-      <div>またはクリックしてファイルを選択(複数可)</div>
+      <div class="big">ここに PDF や画像 をドラッグ&ドロップ</div>
+      <div>またはクリックしてファイルを選択(複数可・PNG/JPEG/WebPは1枚1ページのPDFになります)</div>
       <div style="margin-top:14px; font-size:12px; color:#99a;">
-        結合 = 複数のPDFを追加して保存 / 分離 = ページを選択して「別PDFに保存」<br>
-        挿入 = PDFを追加してドラッグで好きな位置へ / ✏編集 = 文字・白塗り・画像・印鑑
+        結合 = 複数のPDFや画像を追加して保存 / 分離 = ページを選択して「別PDFに保存」<br>
+        挿入 = PDFを追加してドラッグで好きな位置へ / ✏編集 = 文字・白塗り・画像・印鑑<br>
+        🖼 画像で保存 = ページをPNG/JPEGに変換 / 🪶 軽量化 = 重いPDFを画質を選んで圧縮
       </div>
     </div>
   </div>
 </div>
 
-<div id="drop-overlay">PDFをここにドロップ</div>
+<div id="drop-overlay">PDF・画像をここにドロップ</div>
 
 <div id="status"><div class="spinner"></div><div id="status-text">処理中…</div></div>
 
-<input type="file" id="file-input" accept=".pdf,application/pdf" multiple style="display:none">
+<input type="file" id="file-input" accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp" multiple style="display:none">
 <input type="file" id="image-input" accept="image/png,image/jpeg" style="display:none">
 
 <!-- ページ番号・ヘッダー設定 -->
@@ -257,6 +260,59 @@
     <div class="modal-actions">
       <button id="settings-cancel">キャンセル</button>
       <button id="settings-ok" class="primary">OK</button>
+    </div>
+  </div>
+</div>
+
+<!-- 画像で保存 -->
+<div class="modal" id="modal-images">
+  <div class="modal-box">
+    <h2>ページを画像で保存</h2>
+    <div class="form-row"><label>対象</label><span id="img-target"></span></div>
+    <div class="form-row">
+      <label>形式</label>
+      <select id="img-fmt">
+        <option value="image/png">PNG(きれい・サイズ大)</option>
+        <option value="image/jpeg" selected>JPEG(標準)</option>
+      </select>
+    </div>
+    <div class="form-row">
+      <label>解像度</label>
+      <select id="img-dpi">
+        <option value="150">150dpi(画面用)</option>
+        <option value="200" selected>200dpi(標準)</option>
+        <option value="300">300dpi(印刷用)</option>
+      </select>
+    </div>
+    <div style="font-size:12px; color:#889; margin-top:4px;">
+      複数ページはZIPにまとめてダウンロードします。編集内容・ページ番号設定も画像に入ります。
+    </div>
+    <div class="modal-actions">
+      <button id="img-cancel">キャンセル</button>
+      <button id="img-ok" class="primary">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 軽量化 -->
+<div class="modal" id="modal-compress">
+  <div class="modal-box">
+    <h2>軽量化して保存</h2>
+    <div class="form-row">
+      <label>画質</label>
+      <select id="cmp-preset">
+        <option value="hi">きれい(150dpi・文書がくっきり)</option>
+        <option value="mid" selected>標準(110dpi・メール添付向き)</option>
+        <option value="low">最小(90dpi・とにかく軽く)</option>
+      </select>
+    </div>
+    <div style="font-size:12px; color:#889; margin-top:4px;">
+      全ページを画像に変換し直して小さくします。<b>文字のコピー・検索はできなくなります。</b><br>
+      編集内容・ページ番号・ヘッダー設定もそのまま焼き込まれます。
+    </div>
+    <div class="modal-actions">
+      <button id="cmp-cancel">キャンセル</button>
+      <button id="cmp-ok" class="primary">軽量化して保存</button>
     </div>
   </div>
 </div>
@@ -491,11 +547,61 @@
   }
 
   /* ---------------- ファイル読み込み ---------------- */
+  function isImageFile(f) {
+    return /^image\/(png|jpeg|webp)$/.test(f.type) || /\.(png|jpe?g|webp)$/i.test(f.name);
+  }
+  function readAsDataURL(f) {
+    return new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(r.result);
+      r.onerror = () => rej(new Error('読み込み失敗'));
+      r.readAsDataURL(f);
+    });
+  }
+  function loadImageEl(src) {
+    return new Promise((res, rej) => {
+      const img = new Image();
+      img.onload = () => res(img);
+      img.onerror = () => rej(new Error('画像を開けませんでした'));
+      img.src = src;
+    });
+  }
+  // 画像1枚 → 1ページ(pdf-libが扱えるPNG/JPEGに正規化)
+  async function addImageFile(f) {
+    let dataURL = await readAsDataURL(f);
+    let img = await loadImageEl(dataURL);
+    if (!/^data:image\/(png|jpeg)/.test(dataURL)) { // WebPなど → PNGへ
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      c.getContext('2d').drawImage(img, 0, 0);
+      dataURL = c.toDataURL('image/png');
+      img = await loadImageEl(dataURL);
+    }
+    // ページサイズ: 画像の縦横比のまま、長辺をA4の長辺(841.89pt)に
+    const LONG = 841.89;
+    let w, h;
+    if (img.naturalWidth >= img.naturalHeight) { w = LONG; h = LONG * img.naturalHeight / img.naturalWidth; }
+    else { h = LONG; w = LONG * img.naturalWidth / img.naturalHeight; }
+    const fileId = state.nextFileId++;
+    const color = FILE_COLORS[(fileId - 1) % FILE_COLORS.length];
+    state.files.set(fileId, { id: fileId, name: f.name, kind: 'image', imgData: dataURL, imgEl: img, color, numPages: 1 });
+    state.pages.push({
+      id: state.nextPageId++, fileId, srcIndex: 0,
+      srcRot: 0, delta: 0, vx: 0, vy: 0, w, h, edits: [],
+    });
+  }
+
   async function addFiles(fileList) {
-    const pdfs = Array.from(fileList).filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
-    if (!pdfs.length) { alert('PDFファイルを選択してください。'); return; }
+    const all = Array.from(fileList);
+    const pdfs = all.filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+    const imgs = all.filter(f => !pdfs.includes(f) && isImageFile(f));
+    if (!pdfs.length && !imgs.length) { alert('PDFまたは画像(PNG/JPEG/WebP)を選択してください。'); return; }
     showStatus('読み込み中…');
     try {
+      for (const f of imgs) {
+        try { await addImageFile(f); }
+        catch (e) { alert(`「${f.name}」を開けませんでした:\n${e.message || e}`); }
+      }
       for (const f of pdfs) {
         const ab = await f.arrayBuffer();
         const bytes = new Uint8Array(ab);
@@ -578,7 +684,6 @@
   /* ---------------- ページキャンバス描画 ---------------- */
   async function renderPageCanvas(page, canvas, targetCssWidth, zoom) {
     const file = state.files.get(page.fileId);
-    const pg = await file.doc.getPage(page.srcIndex + 1);
     const R = curR(page);
     const { dw, dh } = dispDims(R, page.w, page.h);
     let s = targetCssWidth / dw;
@@ -588,12 +693,22 @@
     canvas.height = Math.round(dh * s * dpr);
     canvas.style.width = `${dw * s}px`;
     canvas.style.height = `${dh * s}px`;
-    const viewport = pg.getViewport({ scale: s * dpr, rotation: R });
     const ctx = canvas.getContext('2d');
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    await pg.render({ canvasContext: ctx, viewport }).promise;
+    if (file.kind === 'image') {
+      ctx.save();
+      ctx.scale(s * dpr, s * dpr);
+      ctx.translate(dw / 2, dh / 2);
+      ctx.rotate(R * Math.PI / 180);
+      ctx.drawImage(file.imgEl, -page.w / 2, -page.h / 2, page.w, page.h);
+      ctx.restore();
+    } else {
+      const pg = await file.doc.getPage(page.srcIndex + 1);
+      const viewport = pg.getViewport({ scale: s * dpr, rotation: R });
+      await pg.render({ canvasContext: ctx, viewport }).promise;
+    }
     ctx.setTransform(s * dpr, 0, 0, s * dpr, 0, 0);
     if (page.edits.length) await ensureFontFace().catch(() => {});
     drawEditsOnCanvas(ctx, page);
@@ -814,7 +929,7 @@
     $('#btn-clear').addEventListener('click', () => {
       if (!state.pages.length && !state.files.size) return;
       if (!confirm('読み込んだファイルと編集内容をすべてクリアしますか?')) return;
-      for (const f of state.files.values()) { try { f.doc.destroy(); } catch (e) {} }
+      for (const f of state.files.values()) { try { if (f.doc) f.doc.destroy(); } catch (e) {} }
       state.files.clear(); state.pages = []; state.selection.clear();
       renderPageList();
     });
@@ -920,13 +1035,25 @@
     for (let i = 0; i < pages.length; i++) {
       const p = pages[i];
       const file = state.files.get(p.fileId);
-      let src = libCache.get(p.fileId);
-      if (!src) {
-        src = await PDFDocument.load(file.bytes, { ignoreEncryption: true });
-        libCache.set(p.fileId, src);
+      let pg;
+      if (file.kind === 'image') {
+        let img = imgCache.get('file:' + file.id);
+        if (!img) {
+          const bytes = b64ToBytes(file.imgData.split(',')[1]);
+          img = file.imgData.startsWith('data:image/png') ? await out.embedPng(bytes) : await out.embedJpg(bytes);
+          imgCache.set('file:' + file.id, img);
+        }
+        pg = out.addPage([p.w, p.h]);
+        pg.drawImage(img, { x: 0, y: 0, width: p.w, height: p.h });
+      } else {
+        let src = libCache.get(p.fileId);
+        if (!src) {
+          src = await PDFDocument.load(file.bytes, { ignoreEncryption: true });
+          libCache.set(p.fileId, src);
+        }
+        [pg] = await out.copyPages(src, [p.srcIndex]);
+        out.addPage(pg);
       }
-      const [pg] = await out.copyPages(src, [p.srcIndex]);
-      out.addPage(pg);
       const R = curR(p);
       pg.setRotation(degrees(R));
 
@@ -1015,6 +1142,251 @@
       drawAt(s.hdCenter, s.hdSize, 'center', true);
       drawAt(s.hdRight, s.hdSize, 'right', true);
     }
+  }
+
+  /* ---------------- ラスタライズ(画像保存・軽量化 共用) ---------------- */
+  async function ensureEditImages(pages) {
+    const jobs = [];
+    for (const p of pages) for (const e of p.edits) {
+      if (e.type === 'image' && !e._img) {
+        jobs.push(loadImageEl(e.imgData).then(img => { e._img = img; }).catch(() => {}));
+      }
+    }
+    await Promise.all(jobs);
+  }
+
+  function drawDecorationsOnCanvas(ctx, page, idx, total) {
+    const s = state.settings;
+    if (!s.pnOn && !s.hdOn) return;
+    const R = curR(page);
+    const { dw, dh } = dispDims(R, page.w, page.h);
+    const margin = s.margin;
+    ctx.fillStyle = 'rgb(64,64,64)';
+    ctx.textBaseline = 'alphabetic';
+    const drawAt = (text, size, posH, top) => {
+      if (!text) return;
+      ctx.font = `${size}px NotoJP, sans-serif`;
+      const tw = ctx.measureText(text).width;
+      let dx;
+      if (posH === 'left') dx = margin;
+      else if (posH === 'right') dx = dw - margin - tw;
+      else dx = (dw - tw) / 2;
+      const dy = top ? (margin * 0.6 + size) : (dh - margin * 0.6);
+      ctx.fillText(text, dx, dy);
+    };
+    if (s.pnOn) {
+      const n = s.pnStart + idx;
+      let text;
+      if (s.pnFmt === 'frac') text = `${n} / ${s.pnStart + total - 1}`;
+      else if (s.pnFmt === 'dash') text = `- ${n} -`;
+      else text = String(n);
+      const top = s.pnPos.startsWith('top');
+      const posH = s.pnPos.endsWith('left') ? 'left' : s.pnPos.endsWith('right') ? 'right' : 'center';
+      drawAt(text, s.pnSize, posH, top);
+    }
+    if (s.hdOn) {
+      drawAt(s.hdLeft, s.hdSize, 'left', true);
+      drawAt(s.hdCenter, s.hdSize, 'center', true);
+      drawAt(s.hdRight, s.hdSize, 'right', true);
+    }
+  }
+
+  // ページを表示空間そのままのビットマップに(scale = px/pt)
+  async function rasterizePage(page, scale, deco) {
+    const file = state.files.get(page.fileId);
+    const R = curR(page);
+    const { dw, dh } = dispDims(R, page.w, page.h);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(dw * scale));
+    canvas.height = Math.max(1, Math.round(dh * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (file.kind === 'image') {
+      ctx.save();
+      ctx.scale(scale, scale);
+      ctx.translate(dw / 2, dh / 2);
+      ctx.rotate(R * Math.PI / 180);
+      ctx.drawImage(file.imgEl, -page.w / 2, -page.h / 2, page.w, page.h);
+      ctx.restore();
+    } else {
+      const pg = await file.doc.getPage(page.srcIndex + 1);
+      const viewport = pg.getViewport({ scale, rotation: R });
+      await pg.render({ canvasContext: ctx, viewport }).promise;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    }
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    await ensureFontFace().catch(() => {});
+    drawEditsOnCanvas(ctx, page);
+    if (deco) drawDecorationsOnCanvas(ctx, page, deco.idx, deco.total);
+    return canvas;
+  }
+
+  function canvasToBlob(canvas, mime, q) {
+    return new Promise(res => canvas.toBlob(res, mime, q));
+  }
+
+  /* ---------------- ZIP(無圧縮・自前実装) ---------------- */
+  const CRC_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+      t[n] = c;
+    }
+    return t;
+  })();
+  function crc32(u8) {
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < u8.length; i++) c = CRC_TABLE[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+  function makeZip(files) { // [{name, data:Uint8Array}]
+    const enc = new TextEncoder();
+    const parts = [], central = [];
+    let offset = 0;
+    const now = new Date();
+    const dosTime = ((now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1)) & 0xFFFF;
+    const dosDate = (((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()) & 0xFFFF;
+    const u16 = v => [v & 255, (v >> 8) & 255];
+    const u32 = v => [v & 255, (v >> 8) & 255, (v >> 16) & 255, (v >>> 24) & 255];
+    files.forEach(f => {
+      const name = enc.encode(f.name);
+      const crc = crc32(f.data);
+      const head = new Uint8Array([
+        0x50, 0x4B, 0x03, 0x04, ...u16(20), ...u16(0x0800), ...u16(0),
+        ...u16(dosTime), ...u16(dosDate), ...u32(crc),
+        ...u32(f.data.length), ...u32(f.data.length),
+        ...u16(name.length), ...u16(0)]);
+      parts.push(head, name, f.data);
+      central.push({ name, crc, size: f.data.length, offset });
+      offset += head.length + name.length + f.data.length;
+    });
+    const cdStart = offset;
+    central.forEach(c => {
+      const rec = new Uint8Array([
+        0x50, 0x4B, 0x01, 0x02, ...u16(20), ...u16(20), ...u16(0x0800), ...u16(0),
+        ...u16(dosTime), ...u16(dosDate), ...u32(c.crc),
+        ...u32(c.size), ...u32(c.size), ...u16(c.name.length),
+        ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(c.offset)]);
+      parts.push(rec, c.name);
+      offset += rec.length + c.name.length;
+    });
+    parts.push(new Uint8Array([
+      0x50, 0x4B, 0x05, 0x06, ...u16(0), ...u16(0),
+      ...u16(files.length), ...u16(files.length),
+      ...u32(offset - cdStart), ...u32(cdStart), ...u16(0)]));
+    return new Blob(parts, { type: 'application/zip' });
+  }
+  function downloadBlob(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  /* ---------------- 画像で保存 ---------------- */
+  function imageExportTargets() {
+    return state.selection.size ? state.pages.filter(p => state.selection.has(p.id)) : state.pages;
+  }
+  function openImagesModal() {
+    if (!state.pages.length) return;
+    const t = imageExportTargets();
+    $('#img-target').textContent = state.selection.size
+      ? `選択中の ${t.length} ページ` : `全 ${t.length} ページ`;
+    $('#modal-images').style.display = 'flex';
+  }
+  async function exportImages() {
+    $('#modal-images').style.display = 'none';
+    const targets = imageExportTargets();
+    const mime = $('#img-fmt').value;
+    const dpi = Number($('#img-dpi').value) || 200;
+    const ext = mime === 'image/png' ? 'png' : 'jpg';
+    const deco = (state.settings.pnOn || state.settings.hdOn);
+    showStatus('画像に変換中…');
+    try {
+      await ensureEditImages(targets);
+      const files = [];
+      for (let i = 0; i < targets.length; i++) {
+        $('#status-text').textContent = `画像に変換中… ${i + 1} / ${targets.length}`;
+        const idx = state.pages.indexOf(targets[i]);
+        const canvas = await rasterizePage(targets[i], dpi / 72,
+          deco ? { idx, total: state.pages.length } : null);
+        const blob = await canvasToBlob(canvas, mime, 0.92);
+        files.push({ name: `ページ_${String(idx + 1).padStart(3, '0')}.${ext}`,
+          data: new Uint8Array(await blob.arrayBuffer()) });
+      }
+      if (files.length === 1) {
+        downloadBlob(new Blob([files[0].data], { type: mime }), files[0].name);
+      } else {
+        downloadBlob(makeZip(files), `ページ画像_${todayStr()}.zip`);
+      }
+    } catch (e) {
+      console.error(e);
+      alert('画像の作成に失敗しました: ' + (e.message || e));
+    } finally { hideStatus(); }
+  }
+
+  /* ---------------- 軽量化 ---------------- */
+  const CMP_PRESETS = { hi: { dpi: 150, q: 0.82 }, mid: { dpi: 110, q: 0.7 }, low: { dpi: 90, q: 0.55 } };
+  function currentTotalBytes() {
+    let sum = 0;
+    const used = new Set(state.pages.map(p => p.fileId));
+    for (const f of state.files.values()) {
+      if (!used.has(f.id)) continue;
+      if (f.kind === 'image') sum += Math.round((f.imgData.length - 22) * 3 / 4);
+      else sum += f.bytes.length;
+    }
+    return sum;
+  }
+  function fmtBytes(n) {
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+    return Math.max(1, Math.round(n / 1024)) + ' KB';
+  }
+  async function exportCompressed() {
+    $('#modal-compress').style.display = 'none';
+    const { dpi, q } = CMP_PRESETS[$('#cmp-preset').value] || CMP_PRESETS.mid;
+    const before = currentTotalBytes();
+    showStatus('軽量化中…');
+    try {
+      await ensureEditImages(state.pages);
+      const { PDFDocument } = PDFLib;
+      const out = await PDFDocument.create();
+      const deco = (state.settings.pnOn || state.settings.hdOn);
+      for (let i = 0; i < state.pages.length; i++) {
+        $('#status-text').textContent = `軽量化中… ${i + 1} / ${state.pages.length}`;
+        const p = state.pages[i];
+        const canvas = await rasterizePage(p, dpi / 72, deco ? { idx: i, total: state.pages.length } : null);
+        const dataURL = canvas.toDataURL('image/jpeg', q);
+        const img = await out.embedJpg(b64ToBytes(dataURL.split(',')[1]));
+        const R = curR(p);
+        const { dw, dh } = dispDims(R, p.w, p.h);
+        const pg = out.addPage([dw, dh]);
+        pg.drawImage(img, { x: 0, y: 0, width: dw, height: dh });
+      }
+      const bytes = await out.save();
+      let def;
+      if (state.files.size === 1) def = `${baseName([...state.files.values()][0].name)}_軽量.pdf`;
+      else def = `軽量_${todayStr()}.pdf`;
+      const name = prompt(`できあがり: ${fmtBytes(before)} → ${fmtBytes(bytes.length)}\n保存ファイル名`, def);
+      if (name) downloadBytes(bytes, name.endsWith('.pdf') ? name : name + '.pdf');
+    } catch (e) {
+      console.error(e);
+      alert('軽量化に失敗しました: ' + (e.message || e));
+    } finally { hideStatus(); }
+  }
+
+  function initExportExtras() {
+    $('#btn-images').addEventListener('click', openImagesModal);
+    $('#img-cancel').addEventListener('click', () => { $('#modal-images').style.display = 'none'; });
+    $('#img-ok').addEventListener('click', exportImages);
+    $('#btn-compress').addEventListener('click', () => {
+      if (!state.pages.length) { alert('先にPDFを読み込んでください。'); return; }
+      $('#modal-compress').style.display = 'flex';
+    });
+    $('#cmp-cancel').addEventListener('click', () => { $('#modal-compress').style.display = 'none'; });
+    $('#cmp-ok').addEventListener('click', exportCompressed);
   }
 
   /* ---------------- ページ編集(エディタ) ---------------- */
@@ -1427,6 +1799,7 @@
     initDropZone();
     initSettings();
     initEditor();
+    initExportExtras();
     renderPageList();
     // フォントは裏で先読み(テキスト機能を初回から速く)
     setTimeout(() => { ensureFontFace().catch(() => {}); }, 800);
