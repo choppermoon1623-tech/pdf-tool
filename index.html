@@ -191,6 +191,7 @@
   <span class="sep"></span>
   <button id="btn-rot-l">⟲ 左回転</button>
   <button id="btn-rot-r">⟳ 右回転</button>
+  <button id="btn-auto-orient" title="文字の向きから逆さま・横向きのページを検出して自動で直します">🔃 向きの自動修正</button>
   <button id="btn-delete-sel" class="danger">選択ページを削除</button>
   <span class="sep"></span>
   <button id="btn-extract">選択ページを別PDFに保存(分離)</button>
@@ -1144,6 +1145,61 @@
     }
   }
 
+  /* ---------------- 向きの自動修正 ----------------
+     ページ内テキストの変換行列から支配的な文字の向きθ(ユーザー空間・反時計回り)を求める。
+     表示回転Rのとき文字が正立する条件は R ≡ θ (mod 360)。縦書きフォントはθ+90として扱う。 */
+  async function detectPageTextAngle(page) {
+    const file = state.files.get(page.fileId);
+    if (file.kind === 'image') return null;
+    const pg = await file.doc.getPage(page.srcIndex + 1);
+    const tc = await pg.getTextContent();
+    const buckets = { 0: 0, 90: 0, 180: 0, 270: 0 };
+    let total = 0;
+    for (const it of tc.items) {
+      const s = (it.str || '').trim();
+      if (!s || !it.transform) continue;
+      const t = it.transform;
+      if (!t[0] && !t[1]) continue;
+      let th = Math.round(Math.atan2(t[1], t[0]) * 180 / Math.PI / 90) * 90;
+      th = ((th % 360) + 360) % 360;
+      const st = tc.styles && tc.styles[it.fontName];
+      if (st && st.vertical) th = (th + 90) % 360; // 縦書き: 正立時は下向きベースライン(θ=270)
+      buckets[th] += s.length;
+      total += s.length;
+    }
+    if (total < 4) return null;                     // 文字がほぼ無い
+    let best = 0, bw = -1;
+    for (const k of [0, 90, 180, 270]) if (buckets[k] > bw) { bw = buckets[k]; best = k; }
+    if (bw / total < 0.6) return { theta: null };   // 向きが混在していて判断できない
+    return { theta: best };
+  }
+
+  async function autoOrient() {
+    if (!state.pages.length) return;
+    showStatus('向きを確認中…');
+    const fixed = [], noText = [], unsure = [];
+    try {
+      for (let i = 0; i < state.pages.length; i++) {
+        $('#status-text').textContent = `向きを確認中… ${i + 1} / ${state.pages.length}`;
+        const p = state.pages[i];
+        let res = null;
+        try { res = await detectPageTextAngle(p); } catch (e) { res = null; }
+        if (!res) { noText.push(i + 1); continue; }
+        if (res.theta == null) { unsure.push(i + 1); continue; }
+        const nd = ((res.theta - p.srcRot) % 360 + 360) % 360;
+        if (nd !== p.delta) { p.delta = nd; fixed.push(i + 1); }
+      }
+    } finally { hideStatus(); }
+    if (fixed.length) state.selection = new Set(fixed.map(n => state.pages[n - 1].id));
+    renderPageList();
+    const lines = [];
+    if (fixed.length) lines.push(`${fixed.length}ページの向きを直しました(選択表示中): ${fixed.join(', ')}ページ目`);
+    else lines.push('向きの修正が必要なページはありませんでした。');
+    if (unsure.length) lines.push(`向きを判断できなかったページ(文字の向きが混在): ${unsure.join(', ')}ページ目`);
+    if (noText.length) lines.push(`文字が無く判定できないページ(スキャン画像など): ${noText.join(', ')}ページ目\n→ ⟲⟳の回転ボタンで手動で直してください。`);
+    alert(lines.join('\n'));
+  }
+
   /* ---------------- ラスタライズ(画像保存・軽量化 共用) ---------------- */
   async function ensureEditImages(pages) {
     const jobs = [];
@@ -1378,6 +1434,7 @@
   }
 
   function initExportExtras() {
+    $('#btn-auto-orient').addEventListener('click', autoOrient);
     $('#btn-images').addEventListener('click', openImagesModal);
     $('#img-cancel').addEventListener('click', () => { $('#modal-images').style.display = 'none'; });
     $('#img-ok').addEventListener('click', exportImages);
